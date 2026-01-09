@@ -12,7 +12,7 @@ import mlflow.sklearn
 import mlflow.lightgbm
 import joblib
 import numpy as np
-from nyc_delay_risk.training.train import load_data, prepare_features, train_logistic_regression, train_lightgbm
+from nyc_delay_risk.training.train import load_data, prepare_features, check_class_balance, train_logistic_regression, train_lightgbm
 from nyc_delay_risk.training.evaluate import evaluate_model, plot_confusion_matrix
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
@@ -35,6 +35,10 @@ def main():
     X_train, y_train = prepare_features(train_df)
     X_val, y_val = prepare_features(val_df)
     X_test, y_test = prepare_features(test_df)
+    
+    # Check class balance before training
+    logger.info("Checking class balance...")
+    check_class_balance(y_train, y_val, y_test)
     
     # Set MLflow experiment
     mlflow.set_experiment("nyc_delay_risk")

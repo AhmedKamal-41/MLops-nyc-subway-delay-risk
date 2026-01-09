@@ -1,6 +1,7 @@
 import logging
 import pandas as pd
-from ..db import get_conn
+import psycopg
+from ..config import get_db_dsn
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +27,22 @@ def load_facts():
         ORDER BY bucket_start
     """
     
-    with get_conn() as conn:
-        df = pd.read_sql(sql, conn)
+    # Use connection without dict_row for pandas DataFrame creation
+    dsn = get_db_dsn()
+    with psycopg.connect(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            rows = cur.fetchall()
+            
+            if not rows:
+                logger.warning("No facts found in database")
+                return pd.DataFrame()
+            
+            # Get column names
+            columns = [desc[0] for desc in cur.description]
+            
+            # Convert to DataFrame
+            df = pd.DataFrame(rows, columns=columns)
     
     df['bucket_start'] = pd.to_datetime(df['bucket_start'], utc=True)
     df = df.set_index('bucket_start')
@@ -75,6 +90,11 @@ def build_features(df):
     df['vehicle_positions_sum_60m'] = grouped['vehicle_positions_count'].transform(
         lambda x: x.rolling('60min', closed='left').sum().fillna(0)
     )
+    
+    # Explicitly fill any remaining NaN values in numeric columns with 0
+    # This handles edge cases where rolling windows might still produce NaN
+    numeric_cols = df.select_dtypes(include=['int64', 'float64']).columns
+    df[numeric_cols] = df[numeric_cols].fillna(0)
     
     logger.info("Built features: time features and rolling sums")
     return df

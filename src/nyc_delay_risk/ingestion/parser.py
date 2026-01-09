@@ -69,9 +69,15 @@ def parse_feed(feed_bytes):
                 if vehicle.trip.HasField("trip_id"):
                     trip_id = vehicle.trip.trip_id
             
-            # Extract stop_id if present (field name is current_stop_id in protobuf)
-            if vehicle.HasField("current_stop_id"):
-                stop_id = vehicle.current_stop_id
+            # Extract stop_id if present
+            # Note: current_stop_id may not exist in all protobuf versions
+            # Wrap in try-except to handle gracefully
+            try:
+                if vehicle.current_stop_id:
+                    stop_id = vehicle.current_stop_id
+            except AttributeError:
+                # Field doesn't exist in this protobuf version, skip
+                stop_id = None
         else:
             # Skip unknown entity types
             continue

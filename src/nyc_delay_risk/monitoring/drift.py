@@ -1,8 +1,9 @@
 import logging
 import numpy as np
 import pandas as pd
+import psycopg
 from datetime import datetime, timedelta, timezone
-from ..db import get_conn
+from ..config import get_db_dsn
 from ..dataset.build import build_features
 
 logger = logging.getLogger(__name__)
@@ -83,12 +84,20 @@ def get_baseline_features():
         ORDER BY bucket_start
     """
     
-    with get_conn() as conn:
-        df = pd.read_sql(sql, conn, params=(baseline_start, baseline_end))
-    
-    if len(df) == 0:
-        logger.warning("No baseline data found")
-        return pd.DataFrame()
+    # Use connection without dict_row for pandas DataFrame creation
+    dsn = get_db_dsn()
+    with psycopg.connect(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (baseline_start, baseline_end))
+            rows = cur.fetchall()
+            
+            if not rows:
+                logger.warning("No baseline data found")
+                return pd.DataFrame()
+            
+            # Get column names
+            columns = [desc[0] for desc in cur.description]
+            df = pd.DataFrame(rows, columns=columns)
     
     df['bucket_start'] = pd.to_datetime(df['bucket_start'], utc=True)
     df = df.set_index('bucket_start')
@@ -123,12 +132,20 @@ def get_recent_features():
         ORDER BY bucket_start
     """
     
-    with get_conn() as conn:
-        df = pd.read_sql(sql, conn, params=(recent_start,))
-    
-    if len(df) == 0:
-        logger.warning("No recent data found")
-        return pd.DataFrame()
+    # Use connection without dict_row for pandas DataFrame creation
+    dsn = get_db_dsn()
+    with psycopg.connect(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (recent_start,))
+            rows = cur.fetchall()
+            
+            if not rows:
+                logger.warning("No recent data found")
+                return pd.DataFrame()
+            
+            # Get column names
+            columns = [desc[0] for desc in cur.description]
+            df = pd.DataFrame(rows, columns=columns)
     
     df['bucket_start'] = pd.to_datetime(df['bucket_start'], utc=True)
     df = df.set_index('bucket_start')

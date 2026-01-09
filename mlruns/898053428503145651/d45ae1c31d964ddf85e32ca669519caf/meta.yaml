@@ -1,0 +1,15 @@
+artifact_uri: file:///workspaces/MLops-nyc-subway-delay-risk/mlruns/898053428503145651/d45ae1c31d964ddf85e32ca669519caf/artifacts
+end_time: 1767997484069
+entry_point_name: ''
+experiment_id: '898053428503145651'
+lifecycle_stage: active
+run_id: d45ae1c31d964ddf85e32ca669519caf
+run_name: logistic_regression
+run_uuid: d45ae1c31d964ddf85e32ca669519caf
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1767997484061
+status: 4
+tags: []
+user_id: codespace

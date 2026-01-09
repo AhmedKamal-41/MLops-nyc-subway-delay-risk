@@ -39,11 +39,61 @@ def prepare_features(df):
         exclude_cols.append('bucket_start')
     
     feature_cols = [col for col in df.columns if col not in exclude_cols and df[col].dtype in ['int64', 'float64']]
-    X = df[feature_cols]
-    y = df['label']
+    X = df[feature_cols].copy()
+    y = df['label'].copy()
+    
+    # Check for and handle NaN values
+    nan_count = X.isna().sum().sum()
+    if nan_count > 0:
+        logger.warning(f"Found {nan_count} NaN values in features. Filling with 0.")
+        X = X.fillna(0)
+    
+    # Ensure all numeric columns are properly converted and have no NaN
+    for col in feature_cols:
+        X[col] = pd.to_numeric(X[col], errors='coerce').fillna(0)
     
     logger.info(f"Prepared features: {len(feature_cols)} numeric columns")
     return X, y
+
+
+def check_class_balance(y_train, y_val, y_test):
+    """Check if we have at least 2 classes in each set for binary classification.
+    
+    Args:
+        y_train: Training labels
+        y_val: Validation labels  
+        y_test: Test labels
+        
+    Raises:
+        ValueError: If training set has only one class
+    """
+    train_classes = y_train.unique()
+    val_classes = y_val.unique()
+    test_classes = y_test.unique()
+    
+    train_counts = y_train.value_counts().to_dict()
+    val_counts = y_val.value_counts().to_dict()
+    test_counts = y_test.value_counts().to_dict()
+    
+    logger.info(f"Class distribution - Train: {train_counts}, Val: {val_counts}, Test: {test_counts}")
+    
+    if len(train_classes) < 2:
+        raise ValueError(
+            f"Training set contains only one class: {train_classes}. "
+            f"Cannot train binary classifier.\n"
+            f"This usually means there are no alerts in the training data window. "
+            f"Possible solutions:\n"
+            f"  1. Collect more data with alerts present\n"
+            f"  2. Adjust the label window (currently 15 minutes forward)\n"
+            f"  3. Check if alerts_count > 0 in your station_minute_facts table\n"
+            f"  4. Verify data ingestion is capturing alerts correctly"
+        )
+    
+    if len(val_classes) < 2:
+        logger.warning(f"Validation set contains only one class: {val_classes}")
+    
+    if len(test_classes) < 2:
+        logger.warning(f"Test set contains only one class: {test_classes}")
 
 
 def train_logistic_regression(X_train, y_train):

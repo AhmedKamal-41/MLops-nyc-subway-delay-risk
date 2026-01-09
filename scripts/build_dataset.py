@@ -27,6 +27,22 @@ def main():
     logger.info("Building labels...")
     df = build_label(df)
     
+    # Debug: Check label distribution and alerts presence
+    positive_count = df['label'].sum()
+    total_count = len(df)
+    alerts_present = (df['alerts_count'] > 0).sum()
+    
+    logger.info(f"Label distribution: {positive_count} positive ({positive_count/total_count:.2%}), {total_count - positive_count} negative")
+    logger.info(f"Rows with alerts_count > 0: {alerts_present} out of {total_count} ({alerts_present/total_count:.2%})")
+    
+    if positive_count == 0:
+        logger.warning("WARNING: No positive labels created! Training will fail.")
+        logger.warning("This means no alerts were found in the 15-minute forward windows.")
+        logger.warning("Possible reasons:")
+        logger.warning("  1. No alerts in the data window")
+        logger.warning("  2. Alerts are too sparse (not within 15 minutes of each other)")
+        logger.warning("  3. Label building logic issue")
+    
     logger.info("Splitting by time...")
     train_df, val_df, test_df = split_by_time(df)
     

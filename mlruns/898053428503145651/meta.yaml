@@ -1,6 +1,0 @@
-artifact_location: file:///workspaces/MLops-nyc-subway-delay-risk/mlruns/898053428503145651
-creation_time: 1767997483042
-experiment_id: '898053428503145651'
-last_update_time: 1767997483042
-lifecycle_stage: active
-name: nyc_delay_risk

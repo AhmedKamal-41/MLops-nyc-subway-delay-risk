@@ -1,7 +1,7 @@
 import logging
 import uuid
 import json
-from .feeds import get_subway_feed_urls, get_alerts_feed_url
+from .feeds import get_target_routes, get_required_feed_urls_for_routes, get_alerts_feed_url
 from .client import fetch_bytes
 from .parser import parse_feed
 from ..db import get_conn
@@ -70,56 +70,129 @@ def insert_raw_events(run_id, feed_url, parsed_entities):
 
 
 def ingest_once():
-    """Run one complete ingestion cycle: fetch all feeds, parse, and insert."""
+    """Run one complete ingestion cycle: fetch all feeds, parse, and insert.
+    
+    Handles parse errors with retry logic: retry once on protobuf_parse_error,
+    then skip the feed if it still fails. Continues processing other feeds.
+    
+    Supports route filtering via TARGET_ROUTES environment variable.
+    """
     run_id = start_run(source="mta_gtfs_rt_public", notes="ingest_once")
     
-    try:
-        total_events = 0
-        feed_counts = {}
-        
-        # Process subway feeds
-        subway_urls = get_subway_feed_urls()
-        logger.info(f"Processing {len(subway_urls)} subway feeds")
-        for url in subway_urls:
-            try:
-                feed_bytes = fetch_bytes(url)
-                feed_ts, parsed_entities = parse_feed(feed_bytes)
-                count = insert_raw_events(run_id, url, parsed_entities)
-                total_events += count
-                feed_counts[url] = count
-                logger.info(f"Processed {url}: {count} entities")
-            except Exception as e:
+    # Get target routes if specified
+    target_routes = get_target_routes()
+    route_filter = target_routes if target_routes else None
+    
+    if target_routes:
+        logger.info(f"TARGET_ROUTES enabled: {sorted(target_routes)}")
+    
+    # Get feed URLs (filtered by routes if TARGET_ROUTES is set)
+    subway_urls = get_required_feed_urls_for_routes(target_routes)
+    logger.info(f"Fetching {len(subway_urls)} feed urls for selected routes")
+    
+    total_events = 0
+    feed_counts = {}
+    successful_feeds = 0
+    
+    # Process subway feeds
+    for url in subway_urls:
+        try:
+            # First attempt
+            feed_bytes = fetch_bytes(url)
+            feed_ts, parsed_entities = parse_feed(feed_bytes, url=url, route_filter=route_filter)
+            count = insert_raw_events(run_id, url, parsed_entities)
+            total_events += count
+            feed_counts[url] = count
+            successful_feeds += 1
+            logger.info(f"Parsed {len(parsed_entities)} entities after route filtering from {url}: {count} inserted")
+        except ValueError as e:
+            # Check if it's a protobuf parse error
+            if "protobuf_parse_error" in str(e):
+                # Retry once
+                logger.warning(f"Parse error for {url}, retrying once...")
+                try:
+                    feed_bytes = fetch_bytes(url)
+                    feed_ts, parsed_entities = parse_feed(feed_bytes, url=url, route_filter=route_filter)
+                    count = insert_raw_events(run_id, url, parsed_entities)
+                    total_events += count
+                    feed_counts[url] = count
+                    successful_feeds += 1
+                    logger.info(f"Parsed {len(parsed_entities)} entities after route filtering from {url} after retry: {count} inserted")
+                except ValueError as retry_error:
+                    if "protobuf_parse_error" in str(retry_error):
+                        logger.warning(f"Parse error for {url} after retry, skipping feed")
+                        feed_counts[url] = "error: protobuf_parse_error"
+                    else:
+                        logger.error(f"Error processing subway feed {url} after retry: {retry_error}")
+                        feed_counts[url] = f"error: {str(retry_error)}"
+                except Exception as retry_error:
+                    logger.error(f"Error processing subway feed {url} after retry: {retry_error}")
+                    feed_counts[url] = f"error: {str(retry_error)}"
+            else:
                 logger.error(f"Error processing subway feed {url}: {e}")
                 feed_counts[url] = f"error: {str(e)}"
-        
-        # Process alerts feed
-        alerts_url = get_alerts_feed_url()
-        logger.info(f"Processing alerts feed: {alerts_url}")
-        try:
-            feed_bytes = fetch_bytes(alerts_url)
-            feed_ts, parsed_entities = parse_feed(feed_bytes)
-            count = insert_raw_events(run_id, alerts_url, parsed_entities)
-            total_events += count
-            feed_counts[alerts_url] = count
-            logger.info(f"Processed {alerts_url}: {count} entities")
         except Exception as e:
+            logger.error(f"Error processing subway feed {url}: {e}")
+            feed_counts[url] = f"error: {str(e)}"
+    
+    # Process alerts feed (also apply route filtering if enabled)
+    alerts_url = get_alerts_feed_url()
+    logger.info(f"Processing alerts feed: {alerts_url}")
+    try:
+        # First attempt
+        feed_bytes = fetch_bytes(alerts_url)
+        feed_ts, parsed_entities = parse_feed(feed_bytes, url=alerts_url, route_filter=route_filter)
+        count = insert_raw_events(run_id, alerts_url, parsed_entities)
+        total_events += count
+        feed_counts[alerts_url] = count
+        successful_feeds += 1
+        logger.info(f"Parsed {len(parsed_entities)} entities after route filtering from {alerts_url}: {count} inserted")
+    except ValueError as e:
+        # Check if it's a protobuf parse error
+        if "protobuf_parse_error" in str(e):
+            # Retry once
+            logger.warning(f"Parse error for {alerts_url}, retrying once...")
+            try:
+                feed_bytes = fetch_bytes(alerts_url)
+                feed_ts, parsed_entities = parse_feed(feed_bytes, url=alerts_url, route_filter=route_filter)
+                count = insert_raw_events(run_id, alerts_url, parsed_entities)
+                total_events += count
+                feed_counts[alerts_url] = count
+                successful_feeds += 1
+                logger.info(f"Parsed {len(parsed_entities)} entities after route filtering from {alerts_url} after retry: {count} inserted")
+            except ValueError as retry_error:
+                if "protobuf_parse_error" in str(retry_error):
+                    logger.warning(f"Parse error for {alerts_url} after retry, skipping feed")
+                    feed_counts[alerts_url] = "error: protobuf_parse_error"
+                else:
+                    logger.error(f"Error processing alerts feed {alerts_url} after retry: {retry_error}")
+                    feed_counts[alerts_url] = f"error: {str(retry_error)}"
+            except Exception as retry_error:
+                logger.error(f"Error processing alerts feed {alerts_url} after retry: {retry_error}")
+                feed_counts[alerts_url] = f"error: {str(retry_error)}"
+        else:
             logger.error(f"Error processing alerts feed {alerts_url}: {e}")
             feed_counts[alerts_url] = f"error: {str(e)}"
-        
-        notes = f"Total events: {total_events}"
-        finish_run(run_id, "success", notes)
-        
-        summary = {
-            "run_id": str(run_id),
-            "status": "success",
-            "total_events": total_events,
-            "feed_counts": feed_counts
-        }
-        return summary
-        
     except Exception as e:
-        error_msg = str(e)
-        logger.error(f"Ingestion failed: {error_msg}")
-        finish_run(run_id, "failed", error_msg)
-        raise
+        logger.error(f"Error processing alerts feed {alerts_url}: {e}")
+        feed_counts[alerts_url] = f"error: {str(e)}"
+    
+    # Determine final status: failed only if ALL feeds failed
+    if successful_feeds == 0:
+        status = "failed"
+        notes = f"No feeds processed successfully. Total events: {total_events}"
+        logger.error("All feeds failed - marking run as failed")
+    else:
+        status = "success"
+        notes = f"Total events: {total_events}, Successful feeds: {successful_feeds}"
+    
+    finish_run(run_id, status, notes)
+    
+    summary = {
+        "run_id": str(run_id),
+        "status": status,
+        "total_events": total_events,
+        "feed_counts": feed_counts
+    }
+    return summary
 

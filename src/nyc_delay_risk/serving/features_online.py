@@ -88,6 +88,8 @@ def compute_rolling_sums(line_id, stop_id, latest_bucket_start, window_minutes):
 def compute_features(line_id, stop_id):
     """Compute features for prediction matching training feature order.
     
+    Excludes alerts features when LABEL_TARGET=presence_now to prevent label leakage.
+    
     Args:
         line_id: Line ID
         stop_id: Stop ID
@@ -98,6 +100,8 @@ def compute_features(line_id, stop_id):
     Raises:
         HTTPException: 404 if no data found
     """
+    import os
+    
     # Get latest facts
     result = get_latest_facts(line_id, stop_id)
     if result is None:
@@ -115,6 +119,7 @@ def compute_features(line_id, stop_id):
     vehicle_positions_count = latest_row['vehicle_positions_count']
     
     # Rolling sums: (latest-15min, latest] and (latest-60min, latest]
+    # Note: We still compute alerts sums for potential use, but exclude from features if needed
     sums_15m = compute_rolling_sums(line_id, stop_id, latest_bucket_start, 15)
     sums_60m = compute_rolling_sums(line_id, stop_id, latest_bucket_start, 60)
     
@@ -122,21 +127,44 @@ def compute_features(line_id, stop_id):
     hour_of_day = latest_bucket_start.hour
     day_of_week = latest_bucket_start.weekday()  # Monday=0
     
+    # Check if we need to exclude alerts features to prevent leakage
+    label_target = os.getenv('LABEL_TARGET', 'presence_now')
+    exclude_alerts = (label_target == 'presence_now')
+    
     # Build features dict matching training feature order
     # Order: current counts, time features, rolling sums
+    # Exclude alerts features if LABEL_TARGET=presence_now
     features = {
-        'alerts_count': alerts_count,
         'trip_updates_count': trip_updates_count,
         'vehicle_positions_count': vehicle_positions_count,
         'hour_of_day': hour_of_day,
         'day_of_week': day_of_week,
-        'alerts_sum_15m': sums_15m['alerts_sum'],
         'trip_updates_sum_15m': sums_15m['trip_updates_sum'],
         'vehicle_positions_sum_15m': sums_15m['vehicle_positions_sum'],
-        'alerts_sum_60m': sums_60m['alerts_sum'],
         'trip_updates_sum_60m': sums_60m['trip_updates_sum'],
         'vehicle_positions_sum_60m': sums_60m['vehicle_positions_sum']
     }
+    
+    # Only include alerts features if not excluding them
+    if not exclude_alerts:
+        features['alerts_count'] = alerts_count
+        features['alerts_sum_15m'] = sums_15m['alerts_sum']
+        features['alerts_sum_60m'] = sums_60m['alerts_sum']
+    else:
+        logger.debug(
+            f"LABEL_TARGET=presence_now: Excluding alerts features (alerts_count, alerts_sum_15m, alerts_sum_60m) "
+            f"to prevent label leakage"
+        )
+    
+    # Validation check: ensure no alerts features slipped through
+    if exclude_alerts:
+        alerts_features = [key for key in features.keys() if 'alerts' in key.lower()]
+        if alerts_features:
+            raise ValueError(
+                f"Label leakage detected in serving! LABEL_TARGET=presence_now but the following "
+                f"alert-related features were included: {alerts_features}. "
+                f"This would cause data leakage since the label is derived from alerts_count."
+            )
     
     return features, latest_bucket_start
 
